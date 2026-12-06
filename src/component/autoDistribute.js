@@ -89,7 +89,7 @@ export function findTwinGroups(classes) {
   };
 
   twins.forEach((s) => {
-    const id = noteOf(s).match(/(?:쌍둥이|쌍생아)\s*(\d+)/);
+    const id = noteOf(s).match(/(?:쌍둥이|쌍생아)\s*(\d+)(?!\d|\s*[반번])/);
     const bday = s.birthday && s.birthday !== "-" ? s.birthday : "";
     const surname = String(s.name || "").charAt(0);
     put(id ? `id:${id[1]}` : `nb:${surname}|${bday}`, s);
