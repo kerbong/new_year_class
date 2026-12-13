@@ -6,6 +6,8 @@ import ExcelUploader from "./component/ExcelUploader";
 import { makeClassFormHwpx } from "./component/makeHwpx";
 import {
   autoDistribute,
+  givenName,
+  plainName,
   findTwinGroups,
   studentKey,
 } from "./component/autoDistribute";
@@ -33,6 +35,10 @@ const CLASS_NAME = [
 
 // 첫 화면 맨 아래 업데이트 기록 (최신이 위로)
 const UPDATE_LOG = [
+  {
+    date: "2026.12.13",
+    text: "자동배분 마지막에 성을 뺀 이름이 같은 학생을 서로 다른 반으로 배정 (불가능하면 알림)",
+  },
   {
     date: "2026.12.13",
     text: "에이스/마이너스 표기를 굿/배드로 통일, 특수반이면서 굿/배드인 학생은 두 가지 색으로 표시",
@@ -81,7 +87,7 @@ const EXPLAINS = [
     title: "🚀 추천 순서 (버튼 1 → 4)",
     items: [
       "처음 분반: 현재 반마다 점수 순으로 줄을 세워 1등부터 Z(또는 ㄹ) 방식으로 내년 반에 차례로 넣습니다. 현재 반마다 시작하는 내년 반을 하나씩 밀어서, 각 반 1등이 한 반에 몰리지 않아요. '성비 고려'를 고르면 남학생·여학생을 따로 돌려 넣습니다.",
-      "1. 자동배분: ① 같은 그룹(그룹1, 그룹2…) 학생 떼어놓기·쌍둥이(같은 반/다른 반을 물어봐요) ② 특수(특수반) 학생 고르게 ③ 굿/배드 고르게 ④ 생활지도·학부모(상/중/하)·학습부진·다문화·전출 고르게 (어려운 학생이 한 반에 겹치지 않게 반별 합계도 맞춤) ⑤ 인원수(전출 제외, 반마다 최대 1명 차이 · 특수 학생이 있는 반이 적은 쪽. 두 가지가 부딪치면 어느 쪽으로 할지 물어봐요) ⑥ 성비 ⑦ 반별 평균 점수 순서로 맞춥니다.",
+      "1. 자동배분: ① 같은 그룹(그룹1, 그룹2…) 학생 떼어놓기·쌍둥이(같은 반/다른 반을 물어봐요) ② 특수(특수반) 학생 고르게 ③ 굿/배드 고르게 ④ 생활지도·학부모(상/중/하)·학습부진·다문화·전출 고르게 (어려운 학생이 한 반에 겹치지 않게 반별 합계도 맞춤) ⑤ 인원수(전출 제외, 반마다 최대 1명 차이 · 특수 학생이 있는 반이 적은 쪽. 두 가지가 부딪치면 어느 쪽으로 할지 물어봐요) ⑥ 성비 ⑦ 반별 평균 점수 순서로 맞춘 뒤, ⑧ 성을 뺀 이름이 같은 학생(문서윤·유서윤)이 한 반에 없게 맞바꿉니다. 모두 떼어놓을 수 없으면 남은 학생을 알려드려요.",
       "자동배분에서 학생을 옮길 때는 비고가 없는 학생과 맞바꾸는데, 같은 현재반·같은 성별·점수가 가장 비슷한 학생을 먼저 고릅니다.",
       "쌍둥이는 쌍둥이 칸에 O만 표시하면 성과 생년월일로 짝을 찾습니다(지금 반이 달라도 됨). 생년월일이 비었거나 성이 다르면 두 학생 비고에 똑같이 '쌍둥이1'을 적어주세요. 예) 4반 정윤재, 6반 정윤후 비고에 둘 다 '쌍둥이1' / 다른 쌍둥이는 '쌍둥이2'",
       "2. 중복이름확인: 한 반에 성까지 이름이 똑같은 학생은 진한 빨강, 성만 다르고 이름이 같은 학생은 연한 빨강으로 표시합니다. 다시 누르면 해제돼요.",
@@ -575,7 +581,38 @@ function App() {
         }
       }
 
+      // 전에 켜 둔 중복이름 표시가 옮긴 뒤에도 남지 않게 끄기
+      if (checkDupliName) {
+        duplicateCheck(false);
+        setCheckDupliName(false);
+      }
       setNextAdaptClass(orderByGenderName(result, numberOrder || firstMale));
+
+      // 같은 이름(성 제외)을 다 떼어놓지 못했으면 먼저 알려주기
+      if (report.nameIssues.length > 0) {
+        const anyImpossible = report.nameIssues.some((issue) => issue.impossible);
+        const list = report.nameIssues
+          .map(
+            (issue) =>
+              `<li><b>${escapeHtml(issue.className)}</b>: ${escapeHtml(issue.students.join(", "))}<br/><span style="color:#666;font-size:12px;">${
+                issue.impossible
+                  ? `'${escapeHtml(issue.given)}' 학생이 ${issue.total}명이라 ${result.length}개 반에 모두 나눌 수 없어요.`
+                  : "그룹·쌍둥이 배정 조건을 지키면서 떼어놓을 방법을 찾지 못했어요."
+              }</span></li>`
+          )
+          .join("");
+        await Swal.fire({
+          icon: "warning",
+          title: anyImpossible
+            ? "같은 이름을 모두 떼어놓는 것은 불가능해요"
+            : "같은 이름을 모두 떼어놓지 못했어요",
+          html: `
+            <p style="font-size:14px;">성을 뺀 이름이 같은 학생이 아래 반에 남아 있어요. 나머지 배정은 마쳤으니 직접 확인해주세요.</p>
+            <ul style="text-align:left;font-size:14px;line-height:1.7;">${list}</ul>`,
+          confirmButtonColor: "#85bd82",
+          width: 600,
+        });
+      }
 
       const rows = report.stats
         .map(
@@ -597,6 +634,11 @@ function App() {
           </table>
           <p style="color:#666;font-size:12px;margin-top:10px;">
             교환 ${report.swaps + report.genderSwaps + (report.scoreSwaps || 0)}회 · 이동 ${report.moves}회<br/>
+            ${
+              report.nameIssues.length > 0
+                ? `성을 뺀 이름이 같은 학생이 ${report.nameIssues.length}곳에 남아 있어요`
+                : "한 반에 성을 뺀 이름이 같은 학생이 없어요"
+            }${report.nameMoves ? ` (이름 때문에 옮긴 학생 ${report.nameMoves}명)` : ""}<br/>
             (교환 상대는 같은 현재반·같은 성별·점수가 비슷한 학생)
           </p>
           ${warnings}`,
@@ -637,16 +679,17 @@ function App() {
       const fullCount = {};
       const givenCount = {};
       cl.forEach((stu) => {
-        const full = String(stu.name || "").trim();
+        const full = plainName(stu);
+        const given = givenName(stu);
         if (!full) return;
         fullCount[full] = (fullCount[full] || 0) + 1;
-        givenCount[full.slice(1)] = (givenCount[full.slice(1)] || 0) + 1;
+        givenCount[given] = (givenCount[given] || 0) + 1;
       });
       cl.forEach((stu) => {
-        const full = String(stu.name || "").trim();
+        const full = plainName(stu);
         if (!full) return;
         if (fullCount[full] > 1) elOf(stu)?.classList.add(FULL);
-        else if (givenCount[full.slice(1)] > 1) elOf(stu)?.classList.add(GIVEN);
+        else if (givenCount[givenName(stu)] > 1) elOf(stu)?.classList.add(GIVEN);
       });
     });
   };

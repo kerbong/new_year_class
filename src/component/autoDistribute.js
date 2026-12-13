@@ -11,6 +11,8 @@
 //   3) 굿 / 배드 고르게
 //   4) 생활지도·학부모(상3 중2 하1), 학습부진·다문화·전출 고르게
 // 그 다음 인원수(전출 제외, 반마다 최대 1명 차이 · 특수 학생이 있는 반이 적은 쪽. 두 가지가 부딪치면 어느 쪽으로 할지 물어봐요) → 성비 → 반별 평균 점수 순서로 맞춘다.
+// 마지막으로 성을 뺀 이름이 같은 학생(문서윤·유서윤)이 한 반에 남지 않게 맞바꾼다.
+// 다 떼어놓지 못하면 report.nameIssues에 남은 학생과 이유를 담는다 (화면에서 팝업으로 안내).
 
 const noteOf = (s) => String(s?.note || "");
 const has = (s, w) => noteOf(s).includes(w);
@@ -64,6 +66,24 @@ const CONFLICT_COST = 100000;
 const MAX_LOOPS = 5000;
 
 export const studentKey = (s) => `${s.exClass}-${s.num}-${s.name}`;
+
+// 두 글자 성. 세 글자 이름은 '선우진(선+우진)'처럼 헷갈리는 성이 있어 확실한 성만 두 글자로 본다
+const LONG_SURNAMES = ["남궁", "제갈", "사공", "독고", "황보", "선우", "서문", "동방"];
+const SURE_LONG_SURNAMES = ["남궁", "제갈", "사공", "독고"];
+
+/** 비교용 이름: 공백, 괄호, 구분용으로 붙인 끝의 영문·숫자(김민준A, 김민준2)를 뺀다 */
+export const plainName = (s) => {
+  const name = String(s?.name || "").replace(/\(.*?\)/g, "").replace(/\s+/g, "");
+  return name.replace(/([가-힣])[A-Za-z0-9]+$/, "$1");
+};
+
+/** 성을 뺀 이름. 한글 이름이 아니면 성을 알 수 없어 전체를 그대로 쓴다 */
+export const givenName = (s) => {
+  const name = plainName(s);
+  if (!/^[가-힣]{2,}$/.test(name)) return name;
+  const surnames = name.length >= 4 ? LONG_SURNAMES : SURE_LONG_SURNAMES;
+  return name.slice(name.length >= 3 && surnames.includes(name.slice(0, 2)) ? 2 : 1);
+};
 
 /** 교환 상대가 될 수 있는 학생: 배치에 영향을 주는 표시가 하나도 없는 학생 */
 const isFree = (s) =>
@@ -428,44 +448,248 @@ export function autoDistribute(
   }
 
   // ===== 4단계: 반별 평균 점수 (비고 없는 같은 성별끼리 교환, 같은 현재반 우선) =====
+  // 한 반에 같은 이름(성 제외)이 새로 생기는 교환은 하지 않는다
+  const nameCount = (i, name) =>
+    name ? classes[i].filter((o) => givenName(o) === name).length : 0;
+  const addsSameName = (x, a, y, b) => {
+    const gx = givenName(x);
+    const gy = givenName(y);
+    if (gx === gy) return false;
+    return nameCount(b, gx) > 0 || nameCount(a, gy) > 0;
+  };
   const sumOf = (i) =>
     classes[i].filter(active).reduce((sum, s) => sum + scoreOf(s), 0);
-  for (let loop = 0; loop < 500; loop++) {
-    // 목표 대비 점수 합 차이 (양수: 점수가 높은 반)
-    const dev = classes.map((_, i) => sumOf(i) - sizeOf(i) * meanScore);
-    let best = null;
-    for (let a = 0; a < K; a++) {
-      for (let b = 0; b < K; b++) {
-        if (dev[a] <= dev[b]) continue;
-        for (let xi = 0; xi < classes[a].length; xi++) {
-          const x = classes[a][xi];
-          if (!isFree(x) || !active(x)) continue;
-          for (let yi = 0; yi < classes[b].length; yi++) {
-            const y = classes[b][yi];
-            // 같은 현재반·같은 성별끼리만 바꿔서 현재반 섞임과 성비를 그대로 둔다
-            if (y.gender !== x.gender || y.exClass !== x.exClass) continue;
-            if (!isFree(y) || !active(y)) continue;
-            const d = scoreOf(x) - scoreOf(y);
-            if (d <= 0) continue;
-            // 교환 후 제곱합 변화량
-            const delta =
-              (dev[a] - d) ** 2 + (dev[b] + d) ** 2 - dev[a] ** 2 - dev[b] ** 2;
-            if (delta < -1e-9 && (!best || delta < best.delta))
-              best = { delta, a, b, xi, yi };
+  const balanceScores = () => {
+    for (let loop = 0; loop < 500; loop++) {
+      // 목표 대비 점수 합 차이 (양수: 점수가 높은 반)
+      const dev = classes.map((_, i) => sumOf(i) - sizeOf(i) * meanScore);
+      let best = null;
+      for (let a = 0; a < K; a++) {
+        for (let b = 0; b < K; b++) {
+          if (dev[a] <= dev[b]) continue;
+          for (let xi = 0; xi < classes[a].length; xi++) {
+            const x = classes[a][xi];
+            if (!isFree(x) || !active(x)) continue;
+            for (let yi = 0; yi < classes[b].length; yi++) {
+              const y = classes[b][yi];
+              // 같은 현재반·같은 성별끼리만 바꿔서 현재반 섞임과 성비를 그대로 둔다
+              if (y.gender !== x.gender || y.exClass !== x.exClass) continue;
+              if (!isFree(y) || !active(y)) continue;
+              const d = scoreOf(x) - scoreOf(y);
+              if (d <= 0) continue;
+              // 교환 후 제곱합 변화량
+              const delta =
+                (dev[a] - d) ** 2 + (dev[b] + d) ** 2 - dev[a] ** 2 - dev[b] ** 2;
+              if (
+                delta < -1e-9 &&
+                (!best || delta < best.delta) &&
+                !addsSameName(x, a, y, b)
+              )
+                best = { delta, a, b, xi, yi };
+            }
           }
         }
       }
+      // 반 평균 차이가 0.5점 이하로 줄면 충분
+      const avgs = classes.map((_, i) => sumOf(i) / (sizeOf(i) || 1));
+      if (!best || Math.max(...avgs) - Math.min(...avgs) <= 0.5) break;
+      const x = classes[best.a][best.xi];
+      const y = classes[best.b][best.yi];
+      classes[best.a][best.xi] = y;
+      classes[best.b][best.yi] = x;
+      where.set(x, best.b);
+      where.set(y, best.a);
+      report.scoreSwaps = (report.scoreSwaps || 0) + 1;
     }
-    // 반 평균 차이가 0.5점 이하로 줄면 충분
-    const avgs = classes.map((_, i) => sumOf(i) / (sizeOf(i) || 1));
-    if (!best || Math.max(...avgs) - Math.min(...avgs) <= 0.5) break;
-    const x = classes[best.a][best.xi];
-    const y = classes[best.b][best.yi];
-    classes[best.a][best.xi] = y;
-    classes[best.b][best.yi] = x;
-    where.set(x, best.b);
-    where.set(y, best.a);
-    report.scoreSwaps = (report.scoreSwaps || 0) + 1;
+  };
+  balanceScores();
+
+  // ===== 5단계: 성을 뺀 이름이 같은 학생 떼어놓기 =====
+  // 이름이 겹친 학생을 다른 반 학생과 맞바꾼다. 그룹·쌍둥이 규칙은 깨지 않고,
+  // 앞 단계에서 맞춘 균형(특수·굿/배드·생활지도·인원·성비·현재반·점수)이 가장 덜 흐트러지는 교환을 고른다.
+  // 한 번에 풀리지 않으면 다른 학생을 거쳐서도 시도한다(방금 옮긴 학생은 잠시 되돌리지 않음).
+  const separateSameNames = () => {
+    const RULE_COST = 1e9;
+    const NAME_COST = 1e6;
+    const MAX_STEPS = 1500;
+    const MAX_IDLE = 400;
+    const TABU = 12;
+
+    const all = classes.flat();
+    const info = new Map();
+    const scores = activeAll.map(scoreOf);
+    const sd =
+      Math.sqrt(
+        scores.reduce((sum, v) => sum + (v - meanScore) ** 2, 0) / (scores.length || 1)
+      ) || 1;
+    const maleRatio = totalMale / (activeAll.length || 1);
+    all.forEach((s) => {
+      const on = active(s) ? 1 : 0;
+      info.set(s, {
+        name: givenName(s),
+        // 반별 합계를 고르게 유지할 항목들: [가중치, 값]
+        values: [
+          ...CATEGORIES.map((c) => [c.weight * 10, c.value(s)]),
+          [10000, on],
+          [5000, on * ((s.gender === "남" ? 1 : 0) - maleRatio)],
+          [5, (on * (scoreOf(s) - meanScore)) / sd],
+        ],
+        ex: on ? `${s.exClass}|${s.gender}` : "",
+        ruled: groupsOf(s).length > 0 || ruleOf.has(s),
+      });
+    });
+
+    const names = classes.map(() => new Map());
+    const exes = classes.map(() => new Map());
+    const sums = classes.map(() => info.get(all[0]).values.map(() => 0));
+    const add = (map, key, n) => key && map.set(key, (map.get(key) || 0) + n);
+    const put = (s, i, n) => {
+      const d = info.get(s);
+      add(names[i], d.name, n);
+      add(exes[i], d.ex, n);
+      d.values.forEach(([, v], k) => (sums[i][k] += v * n));
+    };
+    classes.forEach((cl, i) => cl.forEach((s) => put(s, i, 1)));
+
+    const pairs = (n) => (n * (n - 1)) / 2;
+    const samePairs = () =>
+      names.reduce((sum, m) => [...m.values()].reduce((x, n) => x + pairs(n), sum), 0);
+    // 같은 이름이 반 수보다 많으면 아무리 옮겨도 남는 최소한의 겹침
+    const totals = new Map();
+    all.forEach((s) => add(totals, info.get(s).name, 1));
+    let minPairs = 0;
+    totals.forEach((n) => {
+      const base = Math.floor(n / K);
+      minPairs += pairs(base) * (K - (n % K)) + pairs(base + 1) * (n % K);
+    });
+
+    const swap = (a, ai, b, bi) => {
+      const s = classes[a][ai];
+      const p = classes[b][bi];
+      classes[a][ai] = p;
+      classes[b][bi] = s;
+      where.set(s, b);
+      where.set(p, a);
+    };
+    // key가 a반에서 b반으로 한 명 옮겨갈 때 제곱합 변화량의 절반
+    const shift = (maps, key, a, b) =>
+      key ? 1 + (maps[b].get(key) || 0) - (maps[a].get(key) || 0) : 0;
+
+    const swapDelta = (a, ai, b, bi) => {
+      const s = classes[a][ai];
+      const p = classes[b][bi];
+      const ds = info.get(s);
+      const dp = info.get(p);
+      let delta = 0;
+      const nameDelta =
+        ds.name === dp.name
+          ? 0
+          : shift(names, ds.name, a, b) + shift(names, dp.name, b, a);
+      if (ds.ex !== dp.ex)
+        delta += 10 * (shift(exes, ds.ex, a, b) + shift(exes, dp.ex, b, a));
+      for (let k = 0; k < ds.values.length; k++) {
+        const v = ds.values[k][1] - dp.values[k][1];
+        if (v) delta += ds.values[k][0] * 2 * v * (v + sums[b][k] - sums[a][k]);
+      }
+      if (ds.ruled || dp.ruled) {
+        const before = conflictAt(s, a) + conflictAt(p, b);
+        swap(a, ai, b, bi);
+        const after = conflictAt(s, b) + conflictAt(p, a);
+        swap(a, ai, b, bi);
+        delta += RULE_COST * (after - before);
+      }
+      // rank: 고를 때 쓰는 값. 한 번에 여러 쌍을 푸는 교환이라고 해서 균형을 깨면서까지 먼저 고르지 않는다
+      return {
+        delta: delta + NAME_COST * nameDelta,
+        rank: delta + NAME_COST * Math.max(-1, nameDelta),
+      };
+    };
+
+    const start = new Map(where);
+    let cost = 0; // 시작 상태와 비교한 값
+    let best = { cost: 0, classes: classes.map((cl) => [...cl]) };
+    let idle = 0;
+    const tabu = new Map();
+    const tabuKey = (s, i) => `${studentKey(s)}>${i}`;
+
+    for (let step = 0; step < MAX_STEPS && idle < MAX_IDLE; step++) {
+      const ruleBroken = cost > RULE_COST / 2;
+      if (!ruleBroken && samePairs() <= minPairs) break;
+
+      let pick = null;
+      for (let a = 0; a < K; a++) {
+        for (let ai = 0; ai < classes[a].length; ai++) {
+          const s = classes[a][ai];
+          const d = info.get(s);
+          const trouble =
+            (names[a].get(d.name) || 0) > 1 ||
+            (ruleBroken && d.ruled && conflictAt(s, a) > 0);
+          if (!trouble) continue;
+          for (let b = 0; b < K; b++) {
+            if (b === a) continue;
+            for (let bi = 0; bi < classes[b].length; bi++) {
+              const { delta, rank } = swapDelta(a, ai, b, bi);
+              if (pick && rank >= pick.rank) continue;
+              const blocked =
+                tabu.get(tabuKey(s, b)) > step ||
+                tabu.get(tabuKey(classes[b][bi], a)) > step;
+              if (blocked && cost + delta >= best.cost - 1e-6) continue;
+              pick = { delta, rank, a, ai, b, bi };
+            }
+          }
+        }
+      }
+      if (!pick) break;
+
+      const { a, ai, b, bi } = pick;
+      const s = classes[a][ai];
+      const p = classes[b][bi];
+      put(s, a, -1);
+      put(p, b, -1);
+      swap(a, ai, b, bi);
+      put(s, b, 1);
+      put(p, a, 1);
+      tabu.set(tabuKey(s, a), step + TABU);
+      tabu.set(tabuKey(p, b), step + TABU);
+      cost += pick.delta;
+      idle++;
+      if (cost < best.cost - 1e-6) {
+        best = { cost, classes: classes.map((cl) => [...cl]) };
+        idle = 0;
+      }
+    }
+
+    best.classes.forEach((cl, i) => {
+      classes[i] = cl;
+      cl.forEach((s) => where.set(s, i));
+    });
+    report.nameMoves = all.filter((s) => start.get(s) !== where.get(s)).length;
+
+    // 남은 겹침: 이름이 반 수보다 많으면 불가능(impossible), 아니면 다른 조건과 부딪친 경우
+    report.nameIssues = [];
+    classes.forEach((cl, i) => {
+      const byName = new Map();
+      cl.forEach((s) => {
+        const { name } = info.get(s);
+        if (name) byName.set(name, [...(byName.get(name) || []), s]);
+      });
+      byName.forEach((list, name) => {
+        if (list.length < 2) return;
+        report.nameIssues.push({
+          className: nameOf(i),
+          given: name,
+          students: list.map((s) => `${s.exClass}반 ${s.name}`),
+          total: totals.get(name),
+          impossible: totals.get(name) > K,
+        });
+      });
+    });
+  };
+  report.nameIssues = [];
+  if (classes.some((cl) => cl.length > 0)) {
+    separateSameNames();
+    // 이름 때문에 흐트러진 평균 점수를 다시 맞춘다 (이름이 다시 겹치는 교환은 하지 않음)
+    if (report.nameMoves > 0) balanceScores();
   }
 
   // ===== 남은 문제 정리 =====
