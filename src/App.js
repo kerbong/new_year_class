@@ -34,6 +34,10 @@ const CLASS_NAME = [
 // 첫 화면 맨 아래 업데이트 기록 (최신이 위로)
 const UPDATE_LOG = [
   {
+    date: "2026.12.13",
+    text: "에이스/마이너스 표기를 굿/배드로 통일, 특수반이면서 굿/배드인 학생은 두 가지 색으로 표시",
+  },
+  {
     date: "2026.11.08",
     text: "자동배분 개선(특수·전출·그룹·쌍둥이 고르게, 같은 현재반·같은 성별·비슷한 점수 학생과 교환), AI편성 기능 삭제",
   },
@@ -42,11 +46,21 @@ const UPDATE_LOG = [
   { date: "2026.10.13", text: "엑셀 입력양식 새로 제작, 업로드 오류 안내 강화" },
 ];
 
+// 학생 줄의 배경색. 특수반이면서 굿/배드면 왼쪽은 특수반, 오른쪽은 굿/배드 색
+const studentColorClass = (stu) => {
+  const special = stu.note?.includes("특수");
+  if (stu.teamWork === "굿") return special ? "specialGoodStudent" : "goodStudent";
+  if (stu.teamWork === "배드") return special ? "specialBadStudent" : "badStudent";
+  return special ? "specialStudent" : "";
+};
+
 // 설명보기에 나오는 색 안내
 const EXPLAIN_LEGEND = [
   { label: "협동 굿", className: "goodStudent" },
   { label: "협동 배드", className: "badStudent" },
   { label: "특수반", className: "specialStudent" },
+  { label: "특수반 + 굿", className: "specialGoodStudent" },
+  { label: "특수반 + 배드", className: "specialBadStudent" },
   { label: "선택한 현재학급 (남)", className: "highlightedExClassMale" },
   { label: "선택한 현재학급 (여)", className: "highlightedExClassFemale" },
   { label: "중복이름 (성까지 같음)", className: "dupli-stu-bg" },
@@ -1051,7 +1065,7 @@ function App() {
     updatePreview();
   };
 
-  // 에이스/마이너스 토글 함수 (Window 객체에 노출)
+  // 굿/배드 토글 함수 (Window 객체에 노출)
   window.toggleTeamWork = (type) => {
     if (!window.noteEditorState) return;
 
@@ -1063,15 +1077,15 @@ function App() {
     }
 
     // UI 업데이트
-    const aceBtn = document.getElementById("ace-btn");
-    const minusBtn = document.getElementById("minus-btn");
+    const goodBtn = document.getElementById("good-btn");
+    const badBtn = document.getElementById("bad-btn");
 
-    if (aceBtn && minusBtn) {
-      aceBtn.style.opacity = window.noteEditorState.teamWork === "굿" ? "1" : "0.5";
-      aceBtn.style.fontWeight = window.noteEditorState.teamWork === "굿" ? "bold" : "normal";
+    if (goodBtn && badBtn) {
+      goodBtn.style.opacity = window.noteEditorState.teamWork === "굿" ? "1" : "0.5";
+      goodBtn.style.fontWeight = window.noteEditorState.teamWork === "굿" ? "bold" : "normal";
 
-      minusBtn.style.opacity = window.noteEditorState.teamWork === "배드" ? "1" : "0.5";
-      minusBtn.style.fontWeight = window.noteEditorState.teamWork === "배드" ? "bold" : "normal";
+      badBtn.style.opacity = window.noteEditorState.teamWork === "배드" ? "1" : "0.5";
+      badBtn.style.fontWeight = window.noteEditorState.teamWork === "배드" ? "bold" : "normal";
     }
 
     updatePreview();
@@ -1084,14 +1098,14 @@ function App() {
     window.noteEditorState.teamWork = "";
 
     // UI 업데이트
-    const aceBtn = document.getElementById("ace-btn");
-    const minusBtn = document.getElementById("minus-btn");
+    const goodBtn = document.getElementById("good-btn");
+    const badBtn = document.getElementById("bad-btn");
 
-    if (aceBtn && minusBtn) {
-      aceBtn.style.opacity = "0.5";
-      aceBtn.style.fontWeight = "normal";
-      minusBtn.style.opacity = "0.5";
-      minusBtn.style.fontWeight = "normal";
+    if (goodBtn && badBtn) {
+      goodBtn.style.opacity = "0.5";
+      goodBtn.style.fontWeight = "normal";
+      badBtn.style.opacity = "0.5";
+      badBtn.style.fontWeight = "normal";
     }
 
     updatePreview();
@@ -1144,14 +1158,14 @@ function App() {
         }
       });
 
-      // 에이스/마이너스 버튼 초기 상태 설정
-      const aceBtn = document.getElementById("ace-btn");
-      const minusBtn = document.getElementById("minus-btn");
-      if (aceBtn && minusBtn) {
-        aceBtn.style.opacity = existingTeamWork === "굿" ? "1" : "0.5";
-        aceBtn.style.fontWeight = existingTeamWork === "굿" ? "bold" : "normal";
-        minusBtn.style.opacity = existingTeamWork === "배드" ? "1" : "0.5";
-        minusBtn.style.fontWeight = existingTeamWork === "배드" ? "bold" : "normal";
+      // 굿/배드 버튼 초기 상태 설정
+      const goodBtn = document.getElementById("good-btn");
+      const badBtn = document.getElementById("bad-btn");
+      if (goodBtn && badBtn) {
+        goodBtn.style.opacity = existingTeamWork === "굿" ? "1" : "0.5";
+        goodBtn.style.fontWeight = existingTeamWork === "굿" ? "bold" : "normal";
+        badBtn.style.opacity = existingTeamWork === "배드" ? "1" : "0.5";
+        badBtn.style.fontWeight = existingTeamWork === "배드" ? "bold" : "normal";
       }
 
       updatePreview();
@@ -1209,20 +1223,20 @@ function App() {
           </div>
           <div style="display: flex; gap: 8px; margin-top: 10px; justify-content: center;">
             <button
-              id="ace-btn"
+              id="good-btn"
               onclick="toggleTeamWork('굿')"
               type="button"
               style="padding: 10px 30px; border: 2px solid #5a9e0d; border-radius: 8px; background: #70be0d69; cursor: pointer; font-size: 14px; font-weight: bold; opacity: 0.5;"
             >
-              ⭐ 에이스
+              ⭐ 굿
             </button>
             <button
-              id="minus-btn"
+              id="bad-btn"
               onclick="toggleTeamWork('배드')"
               type="button"
               style="padding: 10px 30px; border: 2px solid #8b0000; border-radius: 8px; background: #8b000080; color: white; cursor: pointer; font-size: 14px; font-weight: bold; opacity: 0.5;"
             >
-              ⚠️ 마이너스
+              ⚠️ 배드
             </button>
           </div>
         </div>
@@ -1716,11 +1730,7 @@ function App() {
                     <li
                       id={stu.exClass + "-" + stu.num}
                       className={`${classes["newClass-li"]} ${
-                        stu.teamWork === "굿" ? classes["goodStudent"] : ""
-                      } ${
-                        stu.teamWork === "배드" ? classes["badStudent"] : ""
-                      } ${
-                        stu.note?.includes("특수") ? classes["specialStudent"] : ""
+                        classes[studentColorClass(stu)] || ""
                       } ${
                         selectedExClasses.includes(stu.exClass)
                           ? (stu.gender === "남" ? classes["highlightedExClassMale"] : classes["highlightedExClassFemale"])
@@ -1881,14 +1891,14 @@ function App() {
                   className={classes["goodStudent"]}
                   title="협동에 '굿' 기록 학생 수"
                 >
-                  에이스 -{" "}
+                  굿 -{" "}
                   {cl.filter((stu) => stu.teamWork.includes("굿")).length} 명
                 </div>
                 <div
                   className={classes["badStudent"]}
                   title="협동에 '배드' 기록 학생 수"
                 >
-                  마이너스 -{" "}
+                  배드 -{" "}
                   {cl.filter((stu) => stu.teamWork.includes("배드")).length} 명
                 </div>
 

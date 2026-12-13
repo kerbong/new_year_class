@@ -114,6 +114,13 @@
 .specialStudent {
   background-color: #6d008b80;
 }
+/* 특수반이면서 굿/배드: 왼쪽 절반 특수반, 오른쪽 절반 굿/배드 */
+.specialGoodStudent {
+  background-image: linear-gradient(to right, #6d008b80 50%, #70be0d69 50%);
+}
+.specialBadStudent {
+  background-image: linear-gradient(to right, #6d008b80 50%, #8b000080 50%);
+}
 
 .yearLabel,
 .gradeClassLabel {
@@ -134,11 +141,13 @@
 /* 중복이름: 성까지 같음 */
 .dupli-stu-bg {
   background-color: red;
+  background-image: none;
 }
 
 /* 중복이름: 성만 다르고 이름이 같음 */
 .dupli-given-bg {
   background-color: #ffb3b3;
+  background-image: none;
 }
 
 .fileUpload .excelLabel {
@@ -573,12 +582,14 @@
 
 .highlightedExClassMale {
   background-color: #fff59d !important;
+  background-image: none;
   border: 2px solid #fbc02d !important;
   box-shadow: 0 0 8px rgba(251, 192, 45, 0.5);
 }
 
 .highlightedExClassFemale {
   background-color: #fbc02d !important;
+  background-image: none;
   border: 2px solid #f9a825 !important;
   box-shadow: 0 0 8px rgba(249, 168, 37, 0.5);
 }
