@@ -18,6 +18,7 @@ const COMMON_ALIASES = {
   multi: ["다문화"],
   twin: ["쌍둥이", "쌍생아"],
   transfer: ["전출", "전출예정"],
+  outside: ["정원외", "정원외관리"],
   group: ["그룹", "분리그룹"],
 };
 
@@ -199,6 +200,7 @@ function buildNote(get) {
     ["multi", "다문화"],
     ["twin", "쌍둥이"],
     ["transfer", "전출"],
+    ["outside", "정원외"],
   ].forEach(([field, label]) => {
     if (isMarked(get(field))) tokens.push(label);
   });

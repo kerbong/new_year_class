@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { utils, writeFile } from "xlsx";
 import Swal from "sweetalert2";
 import classes from "./App.module.css";
@@ -36,6 +36,10 @@ const CLASS_NAME = [
 // 첫 화면 맨 아래 업데이트 기록 (최신이 위로)
 const UPDATE_LOG = [
   {
+    date: "2026.12.16",
+    text: "전출 예정·정원외 관리 학생을 번호 맨 뒤로(엑셀·한글 저장 포함), 생활지도 '상' 학생 색 표시, 인쇄를 A4 가로 한 장에 가득 차게, 반별 인원은 전출 제외 최종 인원을 크게",
+  },
+  {
     date: "2026.12.13",
     text: "자동배분 마지막에 성을 뺀 이름이 같은 학생을 서로 다른 반으로 배정 (불가능하면 알림)",
   },
@@ -52,21 +56,113 @@ const UPDATE_LOG = [
   { date: "2026.10.13", text: "엑셀 입력양식 새로 제작, 업로드 오류 안내 강화" },
 ];
 
-// 학생 줄의 배경색. 특수반이면서 굿/배드면 왼쪽은 특수반, 오른쪽은 굿/배드 색
-const studentColorClass = (stu) => {
-  const special = stu.note?.includes("특수");
-  if (stu.teamWork === "굿") return special ? "specialGoodStudent" : "goodStudent";
-  if (stu.teamWork === "배드") return special ? "specialBadStudent" : "badStudent";
-  return special ? "specialStudent" : "";
+// 학생 줄의 배경색 (특수반 / 생활지도 상 / 굿·배드). 여러 개면 왼쪽부터 나눠서 칠함
+const STUDENT_COLORS = {
+  special: "#6d008b80",
+  guidanceHigh: "#2196f380",
+  good: "#70be0d69",
+  bad: "#8b000080",
 };
+const isGuidanceHigh = (stu) => /생활지도\s*-?\s*상/.test(stu.note || "");
+
+const colorStripes = (colors) => {
+  if (colors.length === 0) return undefined;
+  const step = 100 / colors.length;
+  const stops = colors.map(
+    (c, i) => `${c} ${(i * step).toFixed(2)}% ${((i + 1) * step).toFixed(2)}%`
+  );
+  return { "--stu-bg": `linear-gradient(to right, ${stops.join(", ")})` };
+};
+
+const studentColorStyle = (stu) => {
+  const colors = [];
+  if (stu.note?.includes("특수")) colors.push(STUDENT_COLORS.special);
+  if (isGuidanceHigh(stu)) colors.push(STUDENT_COLORS.guidanceHigh);
+  if (stu.teamWork === "굿") colors.push(STUDENT_COLORS.good);
+  if (stu.teamWork === "배드") colors.push(STUDENT_COLORS.bad);
+  return colorStripes(colors);
+};
+
+// 전출 예정, 정원외 관리 학생은 번호 맨 뒤로 (전출 → 정원외 순, 나머지 순서는 그대로)
+const isTransferStu = (stu) => String(stu?.note || "").includes("전출");
+const isOutsideStu = (stu) => String(stu?.note || "").includes("정원외");
+const backRank = (stu) => (isTransferStu(stu) ? 1 : isOutsideStu(stu) ? 2 : 0);
+const pushOutToBack = (classList) =>
+  classList.map((cl) =>
+    cl
+      .map((stu, i) => ({ stu, i }))
+      .sort((a, b) => backRank(a.stu) - backRank(b.stu) || a.i - b.i)
+      .map(({ stu }) => stu)
+  );
+
+// ============================================================
+// 인쇄: 반 명단 + 반별 요약을 A4 가로 한 장에 가득 차게
+// ============================================================
+// A4 가로(297×210mm)에서 여백 8mm를 뺀 크기 (96dpi 기준 px). 높이는 반올림 오차로 넘치지 않게 조금 줄임
+const PRINT_PAGE_W = Math.floor(((297 - 16) / 25.4) * 96);
+const PRINT_PAGE_H = Math.floor(((210 - 16) / 25.4) * 96 * 0.97);
+
+// 인쇄 영역과 그 조상만 남기고 나머지는 인쇄에서 숨김 표시
+function markPrintTargets(area) {
+  let node = area;
+  while (node && node !== document.body) {
+    node.setAttribute("data-print-chain", "");
+    for (const sib of node.parentElement?.children || []) {
+      if (sib !== node) sib.setAttribute("data-print-hide", "");
+    }
+    node = node.parentElement;
+  }
+}
+
+function clearPrintTargets() {
+  document
+    .querySelectorAll("[data-print-hide], [data-print-chain]")
+    .forEach((el) => {
+      el.removeAttribute("data-print-hide");
+      el.removeAttribute("data-print-chain");
+    });
+}
+
+// 가장 크게 키우면서도 한 장을 넘지 않는 배율 찾기 (폭을 바꾸면 높이도 바뀌어서 이분탐색)
+function fitToOnePage(area) {
+  area.style.zoom = "1";
+  const fits = (scale) => {
+    const width = PRINT_PAGE_W / scale;
+    area.style.width = `${width}px`;
+    return (
+      area.scrollHeight * scale <= PRINT_PAGE_H &&
+      area.scrollWidth <= width + 2
+    );
+  };
+  let lo = 0.15;
+  let hi = 3;
+  if (!fits(lo)) hi = lo;
+  for (let i = 0; i < 18 && hi - lo > 0.002; i++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  // 배율을 적용하면 글자·선 반올림 때문에 조금 커질 수 있어 실제 크기로 한 번 더 맞춤
+  let scale = lo;
+  for (let i = 0; i < 8; i++) {
+    area.style.width = `${PRINT_PAGE_W / scale}px`;
+    area.style.zoom = String(scale);
+    const h = area.getBoundingClientRect().height;
+    if (h <= PRINT_PAGE_H) break;
+    scale *= (PRINT_PAGE_H / h) * 0.995;
+  }
+}
 
 // 설명보기에 나오는 색 안내
 const EXPLAIN_LEGEND = [
-  { label: "협동 굿", className: "goodStudent" },
-  { label: "협동 배드", className: "badStudent" },
-  { label: "특수반", className: "specialStudent" },
-  { label: "특수반 + 굿", className: "specialGoodStudent" },
-  { label: "특수반 + 배드", className: "specialBadStudent" },
+  { label: "협동 굿", colors: [STUDENT_COLORS.good] },
+  { label: "협동 배드", colors: [STUDENT_COLORS.bad] },
+  { label: "특수반", colors: [STUDENT_COLORS.special] },
+  { label: "생활지도 상", colors: [STUDENT_COLORS.guidanceHigh] },
+  {
+    label: "여러 개 해당 (예: 특수반 + 생활지도 상 + 배드)",
+    colors: [STUDENT_COLORS.special, STUDENT_COLORS.guidanceHigh, STUDENT_COLORS.bad],
+  },
   { label: "선택한 현재학급 (남)", className: "highlightedExClassMale" },
   { label: "선택한 현재학급 (여)", className: "highlightedExClassFemale" },
   { label: "중복이름 (성까지 같음)", className: "dupli-stu-bg" },
@@ -109,7 +205,8 @@ const EXPLAINS = [
     items: [
       "'현재학급 기준 / 내년학급 기준'으로 올해 반별, 내년 반별 명단을 바꿔 볼 수 있습니다.",
       "'남자 앞번호 / 여자 앞번호 / 혼성번호'를 누르면 그 기준의 이름순으로 번호가 정해집니다.",
-      "이때 비고에 '전출'이 있는 학생은 항상 맨 뒤로 갑니다.",
+      "이때 비고에 '전출'(전출 예정), '정원외'(정원외 관리)가 있는 학생은 항상 맨 뒤로 갑니다. (전출 → 정원외 순)",
+      "엑셀파일 저장, 한글 양식 저장을 누를 때도 전출·정원외 학생을 맨 뒤로 보내고 번호를 다시 매겨 저장합니다.",
       "'이름순 / 학급순'은 반 안에서 보이는 순서만 바꿉니다.",
     ],
   },
@@ -147,6 +244,33 @@ function App() {
   const [checkDupliName, setCheckDupliName] = useState(false);
   const [orderOriginClass, setOrderOriginClass] = useState(false);
   const [selectedExClasses, setSelectedExClasses] = useState([]); // 현재학급 필터
+
+  const printAreaRef = useRef(null);
+
+  // 인쇄 준비/정리 (인쇄 버튼, Ctrl+P 모두)
+  useEffect(() => {
+    const before = () => {
+      const area = printAreaRef.current;
+      if (!area) return;
+      area.classList.add(classes["printMode"]);
+      markPrintTargets(area);
+      fitToOnePage(area);
+    };
+    const after = () => {
+      const area = printAreaRef.current;
+      clearPrintTargets();
+      if (!area) return;
+      area.classList.remove(classes["printMode"]);
+      area.style.zoom = "";
+      area.style.width = "";
+    };
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+    };
+  }, []);
 
   const classInput = useRef();
   const gradeInput = useRef();
@@ -258,19 +382,11 @@ function App() {
         new_cl = [...wholeFilter];
       }
 
-      //전출학생 제외하고 배열만들기
-      let new_cl_transfer = new_cl.filter((stu) => !stu.note.includes("전출"));
-      //전출인 학생 제일 뒤에 붙이기
-      new_cl.forEach((stu) => {
-        if (stu["note"].includes("전출")) {
-          new_cl_transfer.push(stu);
-        }
-      });
-
-      new_wholeClass.push(new_cl_transfer);
+      new_wholeClass.push(new_cl);
     });
 
-    return new_wholeClass;
+    // 전출 예정, 정원외 관리 학생은 맨 뒤로
+    return pushOutToBack(new_wholeClass);
   };
 
   //내년 학급 초기자료 만들기!
@@ -767,8 +883,8 @@ function App() {
   };
 
   //내년반기준 데이터를, 기존반 기준 데이터로 변경하기...
-  const orderByExClass = (returnArray) => {
-    let new_AdaptClass = [...nextAdaptClass];
+  const orderByExClass = (returnArray, source = nextAdaptClass) => {
+    let new_AdaptClass = [...source];
     let new_exClassData = [];
     let new_exClassNames = [];
     new_AdaptClass.forEach((next_cl) => {
@@ -815,7 +931,10 @@ function App() {
 
   //엑셀파일 만들어서 저장
   const makeExcelFile = () => {
-    const [exClData, exClNames] = orderByExClass(true);
+    // 전출 예정, 정원외 관리 학생은 번호 맨 뒤로 (화면도 같은 순서로 맞춤)
+    const ordered = pushOutToBack(nextAdaptClass);
+    setNextAdaptClass(ordered);
+    const [exClData, exClNames] = orderByExClass(true, ordered);
     // console.log(exClData);
     // console.log(exClNames);
     // 나이스 업로드 용
@@ -825,7 +944,7 @@ function App() {
     // 기존학급 용
     const book3 = utils.book_new();
 
-    let new_AdaptClass = [...nextAdaptClass];
+    let new_AdaptClass = [...ordered];
 
     new_AdaptClass.forEach((cl, cl_index) => {
       //나이스 업로드용
@@ -993,9 +1112,12 @@ function App() {
       const res = await fetch(`${process.env.PUBLIC_URL}/hwpx/header.xml`);
       if (!res.ok) throw new Error("양식 스타일 파일을 불러오지 못했습니다.");
       const headerXml = await res.text();
+      // 전출 예정, 정원외 관리 학생은 번호 맨 뒤로 (화면도 같은 순서로 맞춤)
+      const ordered = pushOutToBack(nextAdaptClass);
+      setNextAdaptClass(ordered);
       const { file, fileName } = await makeClassFormHwpx({
         yearGrade,
-        nextClasses: nextAdaptClass,
+        nextClasses: ordered,
         classNames: CLASS_NAME[hanglOrNum],
         headerXml,
       });
@@ -1025,7 +1147,7 @@ function App() {
   const NOTE_CATEGORIES = [
     "생활지도-상", "생활지도-중", "생활지도-하",
     "학부모-상", "학부모-중", "학부모-하",
-    "학습부진", "특수반", "다문화", "쌍둥이", "전출"
+    "학습부진", "특수반", "다문화", "쌍둥이", "전출", "정원외"
   ];
 
   // 기존 비고 파싱 함수
@@ -1705,8 +1827,11 @@ function App() {
                   <span key={legend.label} className={classes["helpLegendItem"]}>
                     <i
                       className={`${classes["helpSwatch"]} ${
-                        classes[legend.className]
+                        legend.colors
+                          ? classes["stuColored"]
+                          : classes[legend.className]
                       }`}
+                      style={legend.colors ? colorStripes(legend.colors) : undefined}
                     />
                     {legend.label}
                   </span>
@@ -1728,7 +1853,8 @@ function App() {
       )}
       {/* 가배정이 끝나면...가배정 화면 보여주기 학생이름 작년반 작년번호*/}
       {divided && (
-        <>
+        <div ref={printAreaRef} className={classes["printArea"]}>
+          <div className={classes["printTitle"]}>{yearGrade} 반 편성</div>
           <div className={classes["newClass-div"]}>
             {nextAdaptClass.map((cl, index) => (
               <div
@@ -1781,7 +1907,7 @@ function App() {
                     <li
                       id={stu.exClass + "-" + stu.num}
                       className={`${classes["newClass-li"]} ${
-                        classes[studentColorClass(stu)] || ""
+                        studentColorStyle(stu) ? classes["stuColored"] : ""
                       } ${
                         selectedExClasses.includes(stu.exClass)
                           ? (stu.gender === "남" ? classes["highlightedExClassMale"] : classes["highlightedExClassFemale"])
@@ -1794,6 +1920,7 @@ function App() {
                       // } ${stu.teamWork === 4 ? classes["cl4"] : ""} ${
                       //   stu.teamWork === 5 ? classes["cl5"] : ""
                       // } ${stu.teamWork === 6 ? classes["cl6"] : ""}`}
+                      style={studentColorStyle(stu)}
                       key={stu.exClass + stu_index + stu.name}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1939,14 +2066,16 @@ function App() {
                 </span>
 
                 <div
-                  className={classes["goodStudent"]}
+                  className={classes["stuColored"]}
+                  style={colorStripes([STUDENT_COLORS.good])}
                   title="협동에 '굿' 기록 학생 수"
                 >
                   굿 -{" "}
                   {cl.filter((stu) => stu.teamWork.includes("굿")).length} 명
                 </div>
                 <div
-                  className={classes["badStudent"]}
+                  className={classes["stuColored"]}
+                  style={colorStripes([STUDENT_COLORS.bad])}
                   title="협동에 '배드' 기록 학생 수"
                 >
                   배드 -{" "}
@@ -1970,6 +2099,13 @@ function App() {
                 <div title="비고에 '생활지도' 기록 학생 수">
                   생활지도 -{" "}
                   {cl.filter((stu) => stu.note.includes("생활지도")).length} 명
+                </div>
+                <div
+                  className={classes["stuColored"]}
+                  style={colorStripes([STUDENT_COLORS.guidanceHigh])}
+                  title="비고에 '생활지도-상' 기록 학생 수"
+                >
+                  생활지도 상 - {cl.filter(isGuidanceHigh).length} 명
                 </div>
                 <div
                   className={classes["grayBack"]}
@@ -2003,23 +2139,29 @@ function App() {
                   전출예정 -{" "}
                   {cl.filter((stu) => stu.note.includes("전출")).length} 명
                 </div>
-                <div
-                  className={classes["grayBack"]}
-                  style={{ fontSize: "20px" }}
-                >
-                  남 {cl.filter((stu) => stu.gender === "남").length} / 여{" "}
-                  {cl.filter((stu) => stu.gender === "여").length} <br />
-                  총 {cl.length}명 <br />
-                  <hr />
-                  <div style={{ fontSize: "14px", marginTop: "5px" }}>
-                    <div style={{ fontSize: "10px", color: "#666" }}>전출제외</div>
-                    남 {cl.filter((stu) => stu.gender === "남" && !stu.note.includes("전출")).length} / 여{" "}
-                    {cl.filter((stu) => stu.gender === "여" && !stu.note.includes("전출")).length}<br />
-                    총 {cl.length - cl.filter((stu) => stu.note.includes("전출")).length}명
-                  </div>
+                <div title="비고에 '정원외' 기록 학생 수">
+                  정원외 - {cl.filter(isOutsideStu).length} 명
                 </div>
+                {(() => {
+                  // 전출 예정을 뺀 최종 인원을 크게, 전출 포함 재적 인원은 작게
+                  const stay = cl.filter((stu) => !isTransferStu(stu));
+                  const count = (list, g) => list.filter((stu) => stu.gender === g).length;
+                  return (
+                    <div className={`${classes["grayBack"]} ${classes["headcount"]}`}>
+                      <div className={classes["headcountLabel"]}>최종 인원 (전출 제외)</div>
+                      <div className={classes["headcountMain"]}>
+                        남 {count(stay, "남")} / 여 {count(stay, "여")}
+                        <br />총 {stay.length}명
+                      </div>
+                      <div className={classes["headcountSub"]}>
+                        전출 포함: 남 {count(cl, "남")} / 여 {count(cl, "여")} · 총 {cl.length}명
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div
-                  className={classes["specialStudent"]}
+                  className={classes["stuColored"]}
+                  style={colorStripes([STUDENT_COLORS.special])}
                   title="비고에 '특수' 혹은 '특수반' 기록 학생 수"
                 >
                   특수반 -{" "}
@@ -2028,7 +2170,7 @@ function App() {
               </div>
             ))}
           </div>
-        </>
+        </div>
       )}
 
       {reason?.length > 0 && (

@@ -89,6 +89,7 @@ export function parseYearGrade(yearGrade) {
 
 const has = (stu, word) => String(stu?.note || "").includes(word);
 const isTransfer = (stu) => has(stu, "전출");
+const isOutside = (stu) => has(stu, "정원외");
 const isTwin = (stu) => has(stu, "쌍둥이") || has(stu, "쌍생아");
 const isSpecial = (stu) => has(stu, "특수");
 
@@ -311,7 +312,7 @@ function form1(nextId, d) {
         { text: `${all.female}/${real.female}` },
         { text: `${all.total}/${real.total}` },
         { text: n(transfer) },
-        { text: "", colSpan: 2 },
+        { text: n(cl.students.filter(isOutside).length), colSpan: 2 },
         { text: n(cl.students.filter(isSpecial).length) },
         { text: n(cl.students.filter(isTwin).length) },
         { text: "" },
