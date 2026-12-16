@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { classNumbers } from "./numbering";
 
 // ============================================================
 // 학급 편성 결과 → 한글(HWPX) 양식 파일
@@ -196,10 +197,14 @@ export function buildFormData({ yearGrade, nextClasses, classNames }) {
   const prevYear = year - 1;
   const prevGrade = grade - 1;
 
-  const next = nextClasses.map((cl, ci) => ({
-    name: classNames[ci] ?? String(ci + 1),
-    students: cl.map((stu, si) => ({ ...stu, nextClass: classNames[ci] ?? String(ci + 1), nextNum: si + 1 })),
-  }));
+  // 전출 예정 학생은 40번부터 (numbering.js)
+  const next = nextClasses.map((cl, ci) => {
+    const nums = classNumbers(cl);
+    return {
+      name: classNames[ci] ?? String(ci + 1),
+      students: cl.map((stu, si) => ({ ...stu, nextClass: classNames[ci] ?? String(ci + 1), nextNum: nums[si] })),
+    };
+  });
 
   // 이전반 기준으로 다시 묶기
   const exMap = new Map();

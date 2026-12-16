@@ -5,6 +5,12 @@ import classes from "./App.module.css";
 import ExcelUploader from "./component/ExcelUploader";
 import { makeClassFormHwpx } from "./component/makeHwpx";
 import {
+  isTransferStu,
+  isOutsideStu,
+  pushOutToBack,
+  classNumbers,
+} from "./component/numbering";
+import {
   autoDistribute,
   givenName,
   plainName,
@@ -37,7 +43,7 @@ const CLASS_NAME = [
 const UPDATE_LOG = [
   {
     date: "2026.12.16",
-    text: "전출 예정·정원외 관리 학생을 번호 맨 뒤로(엑셀·한글 저장 포함), 생활지도 '상' 학생 색 표시, 인쇄를 A4 가로 한 장에 가득 차게, 반별 인원은 전출 제외 최종 인원을 크게",
+    text: "전출 예정 학생은 40번부터 번호 부여, 정원외 관리 학생은 번호 맨 뒤로(엑셀·한글 저장 포함), 생활지도 '상' 학생 색 표시, 인쇄를 A4 가로 한 장에 가득 차게, 반별 인원은 전출 제외 최종 인원을 크게",
   },
   {
     date: "2026.12.13",
@@ -83,17 +89,6 @@ const studentColorStyle = (stu) => {
   return colorStripes(colors);
 };
 
-// 전출 예정, 정원외 관리 학생은 번호 맨 뒤로 (전출 → 정원외 순, 나머지 순서는 그대로)
-const isTransferStu = (stu) => String(stu?.note || "").includes("전출");
-const isOutsideStu = (stu) => String(stu?.note || "").includes("정원외");
-const backRank = (stu) => (isTransferStu(stu) ? 1 : isOutsideStu(stu) ? 2 : 0);
-const pushOutToBack = (classList) =>
-  classList.map((cl) =>
-    cl
-      .map((stu, i) => ({ stu, i }))
-      .sort((a, b) => backRank(a.stu) - backRank(b.stu) || a.i - b.i)
-      .map(({ stu }) => stu)
-  );
 
 // ============================================================
 // 인쇄: 반 명단 + 반별 요약을 A4 가로 한 장에 가득 차게
@@ -205,8 +200,8 @@ const EXPLAINS = [
     items: [
       "'현재학급 기준 / 내년학급 기준'으로 올해 반별, 내년 반별 명단을 바꿔 볼 수 있습니다.",
       "'남자 앞번호 / 여자 앞번호 / 혼성번호'를 누르면 그 기준의 이름순으로 번호가 정해집니다.",
-      "이때 비고에 '전출'(전출 예정), '정원외'(정원외 관리)가 있는 학생은 항상 맨 뒤로 갑니다. (전출 → 정원외 순)",
-      "엑셀파일 저장, 한글 양식 저장을 누를 때도 전출·정원외 학생을 맨 뒤로 보내고 번호를 다시 매겨 저장합니다.",
+      "이때 비고에 '정원외'(정원외 관리), '전출'(전출 예정)이 있는 학생은 항상 맨 뒤로 갑니다. (정원외 → 전출 순)",
+      "엑셀파일 저장, 한글 양식 저장 때도 같은 순서로 번호를 매겨요. 전출 예정 학생은 40번부터 번호를 받습니다. (반 인원이 40명 이상이면 마지막 번호 다음부터)",
       "'이름순 / 학급순'은 반 안에서 보이는 순서만 바꿉니다.",
     ],
   },
@@ -901,12 +896,13 @@ function App() {
 
     new_exClassNames.forEach((exCl, index) => {
       new_AdaptClass.forEach((next_cl, cl_index) => {
+        const nums = classNumbers(next_cl);
         next_cl.forEach((stu, stu_index) => {
           if (stu.exClass === exCl) {
             new_exClassData?.[index].push({
               ...stu,
               nextClass: CLASS_NAME[hanglOrNum][cl_index],
-              nextNum: stu_index + 1,
+              nextNum: nums[stu_index],
             });
           }
         });
@@ -960,6 +956,8 @@ function App() {
         "성별",
         "생년월일",
       ]);
+      // 전출 예정 학생은 40번부터
+      const nums = classNumbers(cl);
       cl.forEach((stu, stu_index) => {
         new_cl.push([
           stu.name,
@@ -967,7 +965,7 @@ function App() {
           stu.exClass,
           stu.num,
           +yearGrade.slice(8, 9),
-          stu_index + 1,
+          nums[stu_index],
           stu.gender,
           stu.birthday.length === 8 ? "20" + stu.birthday : stu.birthday,
         ]);
@@ -1010,7 +1008,7 @@ function App() {
         new_cl_2.push([
           +yearGrade.slice(8, 9),
           CLASS_NAME[hanglOrNum][cl_index],
-          stu_index + 1,
+          nums[stu_index],
           stu.name,
           stu.gender,
           stu.birthday,
