@@ -42,6 +42,10 @@ const CLASS_NAME = [
 // 첫 화면 맨 아래 업데이트 기록 (최신이 위로)
 const UPDATE_LOG = [
   {
+    date: "2026.12.17",
+    text: "저장 파일 이름 끝에 저장 날짜·시각 추가, 학생을 옮긴 뒤 저장해도 번호가 이름순(남/여 앞번호·혼성번호)대로 매겨지도록 수정",
+  },
+  {
     date: "2026.12.16",
     text: "전출 예정 학생은 40번부터 번호 부여, 정원외 관리 학생은 번호 맨 뒤로(엑셀·한글 저장 포함), 생활지도 '상' 학생 색 표시, 인쇄를 A4 가로 한 장에 가득 차게, 반별 인원은 전출 제외 최종 인원을 크게",
   },
@@ -148,6 +152,14 @@ function fitToOnePage(area) {
   }
 }
 
+// 저장 파일 이름 끝에 붙일 저장 날짜·시각 (예: _2026-12-17_14시05분)
+const saveStamp = (d = new Date()) => {
+  const p = (n) => String(n).padStart(2, "0");
+  return `_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(
+    d.getHours()
+  )}시${p(d.getMinutes())}분`;
+};
+
 // 설명보기에 나오는 색 안내
 const EXPLAIN_LEGEND = [
   { label: "협동 굿", colors: [STUDENT_COLORS.good] },
@@ -202,14 +214,14 @@ const EXPLAINS = [
       "'남자 앞번호 / 여자 앞번호 / 혼성번호'를 누르면 그 기준의 이름순으로 번호가 정해집니다.",
       "이때 비고에 '정원외'(정원외 관리), '전출'(전출 예정)이 있는 학생은 항상 맨 뒤로 갑니다. (정원외 → 전출 순)",
       "엑셀파일 저장, 한글 양식 저장 때도 같은 순서로 번호를 매겨요. 전출 예정 학생은 40번부터 번호를 받습니다. (반 인원이 40명 이상이면 마지막 번호 다음부터)",
-      "'이름순 / 학급순'은 반 안에서 보이는 순서만 바꿉니다.",
+      "'이름순 / 학급순'은 반 안에서 보이는 순서만 바꿉니다. 학생을 맞바꾸거나 옮겨서 순서가 섞여도, 엑셀·한글로 저장할 때는 마지막으로 고른 번호 방식(남자/여자 앞번호, 혼성번호)대로 다시 정렬해서 번호를 매겨요.",
     ],
   },
   {
     title: "💾 저장과 주의사항",
     items: [
       "사이트를 새로고침(F5)하면 작업 중이던 자료가 사라집니다. 중간중간 엑셀파일로 저장해두세요.",
-      "다음에 이어서 하려면 저장된 파일 중 '명렬표' 파일을 첫 화면의 '분반 이어하기'에 올리세요. (파일 이름은 바꾸지 마세요)",
+      "다음에 이어서 하려면 저장된 파일 중 '명렬표' 파일을 첫 화면의 '분반 이어하기'에 올리세요. 저장한 파일 이름 끝에는 저장 날짜·시각이 붙어 있어요. (파일 이름 앞부분의 학년도·학년은 바꾸지 마세요)",
       "다른 자료로 새로 시작하려면 사이트를 새로고침하세요.",
       "학생 정보와 관련된 책임은 사용자에게 있습니다.",
     ],
@@ -306,7 +318,8 @@ function App() {
         })
         .map(([_, students]) => students); // 학생 배열만 추출
 
-      setNextAdaptClass(groupedArray);
+      // 현재학급 순서로 섞인 반 안 순서를 마지막 번호 방식대로 되돌림
+      setNextAdaptClass(orderByGenderName(groupedArray, numberOrder || firstMale));
 
       //현재 학급으로 보려면..
     } else {
@@ -353,26 +366,24 @@ function App() {
   const orderByGenderName = (nextWholeClass, how) => {
     let new_wholeClass = [];
     nextWholeClass.forEach((cl) => {
-      let maleFilter = cl.filter((stu) => stu.gender === "남");
-      let femaleFilter = cl.filter((stu) => stu.gender === "여");
-
-      let wholeFilter = cl.filter((stu) => stu);
-
-      maleFilter.sort((a, b) => {
-        return a.name?.localeCompare(b.name);
-      });
-      femaleFilter.sort((a, b) => {
-        return a.name?.localeCompare(b.name);
-      });
-      wholeFilter.sort((a, b) => {
-        return a.name?.localeCompare(b.name);
-      });
+      // 이름순, 이름이 똑같으면 현재반 → 현재번호 순 (같은 이름 학생 번호가 저장할 때마다 바뀌지 않게)
+      const byName = (a, b) =>
+        String(a.name ?? "").localeCompare(String(b.name ?? ""), "ko") ||
+        (Number(a.exClass) || 0) - (Number(b.exClass) || 0) ||
+        (Number(a.num) || 0) - (Number(b.num) || 0);
+      const maleFilter = cl.filter((stu) => stu.gender === "남").sort(byName);
+      const femaleFilter = cl.filter((stu) => stu.gender === "여").sort(byName);
+      // 성별이 비어 있는 학생도 빠지지 않게 맨 뒤에
+      const otherFilter = cl
+        .filter((stu) => stu.gender !== "남" && stu.gender !== "여")
+        .sort(byName);
+      const wholeFilter = [...cl].sort(byName);
 
       let new_cl;
       if (how === "male") {
-        new_cl = [...maleFilter, ...femaleFilter];
+        new_cl = [...maleFilter, ...femaleFilter, ...otherFilter];
       } else if (how === "female") {
-        new_cl = [...femaleFilter, ...maleFilter];
+        new_cl = [...femaleFilter, ...maleFilter, ...otherFilter];
       } else if (how === "whole") {
         new_cl = [...wholeFilter];
       }
@@ -925,11 +936,29 @@ function App() {
     if (returnArray) return [new_exClassData, new_exClassNames];
   };
 
+  // 저장 직전 번호 순서 맞추기.
+  // 학생을 맞바꾸거나 빈자리에 넣기, 이름순/학급순, 현재학급 기준 보기를 오가면 반 안의 순서가
+  // 마지막으로 고른 번호 방식(남자/여자 앞번호, 혼성번호)과 달라지므로, 저장할 때 다시 정렬한다.
+  // (정원외 → 전출 학생 맨 뒤, 전출은 40번부터. 화면도 같은 순서로 맞춤)
+  const orderForSave = () => {
+    if (orderOriginClass) {
+      Swal.fire({
+        icon: "info",
+        title: "내년학급 기준으로 바꿔주세요",
+        text: "지금은 현재학급 기준으로 보고 있어요. '내년학급 기준' 버튼을 누른 뒤 다시 저장해주세요.",
+      });
+      return null;
+    }
+    const ordered = orderByGenderName(nextAdaptClass, numberOrder || firstMale);
+    setNextAdaptClass(ordered);
+    return ordered;
+  };
+
   //엑셀파일 만들어서 저장
   const makeExcelFile = () => {
-    // 전출 예정, 정원외 관리 학생은 번호 맨 뒤로 (화면도 같은 순서로 맞춤)
-    const ordered = pushOutToBack(nextAdaptClass);
-    setNextAdaptClass(ordered);
+    const ordered = orderForSave();
+    if (!ordered) return;
+    const stamp = saveStamp();
     const [exClData, exClNames] = orderByExClass(true, ordered);
     // console.log(exClData);
     // console.log(exClNames);
@@ -1095,25 +1124,24 @@ function App() {
 
     // 이어하기에 쓰는 명렬표를 가장 먼저 저장 (브라우저의 '여러 파일 다운로드' 허용을
     // 누르지 않아도 첫 파일은 항상 받아지므로, 가장 중요한 파일이 빠지지 않게)
-    writeFile(book2, `${yearGrade} 학급편성자료(명렬표).xlsx`);
+    writeFile(book2, `${yearGrade} 학급편성자료(명렬표)${stamp}.xlsx`);
 
     // 나머지 두 파일은 조금 뒤에 저장
     setTimeout(() => {
-      writeFile(book, `${yearGrade} 학급편성자료(나이스용).xlsx`);
-      writeFile(book3, `내년도 학급편성자료(기존학급기준).xlsx`);
+      writeFile(book, `${yearGrade} 학급편성자료(나이스용)${stamp}.xlsx`);
+      writeFile(book3, `내년도 학급편성자료(기존학급기준)${stamp}.xlsx`);
     }, 800);
   };
 
   //한글(HWPX) 양식 파일 만들어서 저장 (서식1 통계표 / 서식2 이전반 기준 / 서식3 진급반 기준)
   const makeHwpxFile = async () => {
+    const ordered = orderForSave();
+    if (!ordered) return;
     try {
       const res = await fetch(`${process.env.PUBLIC_URL}/hwpx/header.xml`);
       if (!res.ok) throw new Error("양식 스타일 파일을 불러오지 못했습니다.");
       const headerXml = await res.text();
-      // 전출 예정, 정원외 관리 학생은 번호 맨 뒤로 (화면도 같은 순서로 맞춤)
-      const ordered = pushOutToBack(nextAdaptClass);
-      setNextAdaptClass(ordered);
-      const { file, fileName } = await makeClassFormHwpx({
+      const { file, fileName: baseName } = await makeClassFormHwpx({
         yearGrade,
         nextClasses: ordered,
         classNames: CLASS_NAME[hanglOrNum],
@@ -1122,7 +1150,7 @@ function App() {
       const url = URL.createObjectURL(file);
       const a = document.createElement("a");
       a.href = url;
-      a.download = fileName;
+      a.download = baseName.replace(/\.hwpx$/, `${saveStamp()}.hwpx`);
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1992,10 +2020,13 @@ function App() {
                                 tempStudent.next_stu_index
                               ] = { ...stu };
 
-                              //현재학생의 자리에 임시학생의 정보를 넣기
-                              new_AdaptClass[index][stu_index] = {
-                                ...tempStudent,
-                              };
+                              //현재학생의 자리에 임시학생의 정보를 넣기 (임시 위치 정보는 빼고)
+                              const {
+                                next_cl_index: _fromCl,
+                                next_stu_index: _fromStu,
+                                ...movedStudent
+                              } = tempStudent;
+                              new_AdaptClass[index][stu_index] = movedStudent;
 
                               // setTimeout(() => {
                               setNextAdaptClass([...new_AdaptClass]);
