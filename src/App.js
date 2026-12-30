@@ -42,6 +42,10 @@ const CLASS_NAME = [
 // 첫 화면 맨 아래 업데이트 기록 (최신이 위로)
 const UPDATE_LOG = [
   {
+    date: "2026.12.30",
+    text: "비고 칸(✏️)을 클릭해도 비고 / 협동을 수정할 수 있게 하고(우클릭도 그대로 가능), 명단 위에 조작 안내 추가",
+  },
+  {
     date: "2026.12.17",
     text: "저장 파일 이름 끝에 저장 날짜·시각 추가, 학생을 옮긴 뒤 저장해도 번호가 이름순(남/여 앞번호·혼성번호)대로 매겨지도록 수정",
   },
@@ -203,7 +207,7 @@ const EXPLAINS = [
     items: [
       "두 학생을 차례로 클릭하고 이유를 입력하면 서로 반이 바뀝니다.",
       "학생을 클릭한 뒤 다른 반의 '빈자리에 넣기'를 누르면 그 반으로 옮겨집니다.",
-      "학생을 마우스 오른쪽 버튼으로 클릭하면 비고 / 협동을 수정할 수 있습니다.",
+      "학생의 비고 칸(✏️)을 클릭하면 비고 / 협동을 수정할 수 있습니다. 학생 줄 아무 곳이나 마우스 오른쪽 버튼으로 클릭해도 됩니다.",
       "'초기화'를 누르면 처음 반배정된 상태로 돌아갑니다. (바꾼 내용은 사라져요)",
     ],
   },
@@ -1474,6 +1478,12 @@ function App() {
         teamWork: result.value.teamWork
       };
       setNextAdaptClass(updatedClass);
+      // 바꾸려고 골라둔 학생이면 고른 정보에도 반영 (맞바꿀 때 예전 비고로 돌아가지 않게)
+      setTempStudent((prev) =>
+        prev?.exClass === stu.exClass && prev?.num === stu.num
+          ? { ...prev, note: result.value.note, teamWork: result.value.teamWork }
+          : prev
+      );
 
       Swal.fire({
         icon: "success",
@@ -1877,6 +1887,17 @@ function App() {
           )}
         </>
       )}
+      {/* 명단 바로 위 조작 안내 */}
+      {divided && (
+        <div className={classes["editHint"]}>
+          <span>
+            👆 <b>학생 이름 클릭</b> → 반 바꾸기
+          </span>
+          <span>
+            ✏️ <b>비고 칸 클릭</b> (또는 학생 <b>우클릭</b>) → 비고 / 협동 수정
+          </span>
+        </div>
+      )}
       {/* 가배정이 끝나면...가배정 화면 보여주기 학생이름 작년반 작년번호*/}
       {divided && (
         <div ref={printAreaRef} className={classes["printArea"]}>
@@ -2043,35 +2064,47 @@ function App() {
                     >
                       <span
                         className={classes["newClassSpan-name"]}
-                        title="좌클릭: 학급변경 / 우클릭: 비고수정"
+                        title="클릭: 학급변경 / 비고 칸 클릭·우클릭: 비고수정"
                       >
                         {stu.name}
                       </span>
                       <span
                         className={classes["newClassSpan-exClass"]}
-                        title="좌클릭: 학급변경 / 우클릭: 비고수정"
+                        title="클릭: 학급변경 / 비고 칸 클릭·우클릭: 비고수정"
                       >
                         {orderOriginClass ? stu?.nextClass : stu.exClass}
                       </span>
                       <span
                         className={classes["newClassSpan-gender"]}
-                        title="좌클릭: 학급변경 / 우클릭: 비고수정"
+                        title="클릭: 학급변경 / 비고 칸 클릭·우클릭: 비고수정"
                       >
                         {stu.gender}
                       </span>
                       <span
                         className={classes["newClassSpan-score"]}
-                        title="좌클릭: 학급변경 / 우클릭: 비고수정"
+                        title="클릭: 학급변경 / 비고 칸 클릭·우클릭: 비고수정"
                       >
                         {stu.score}
                       </span>
                       <span
-                        className={classes["newClassSpan-note"]}
+                        className={`${classes["newClassSpan-note"]} ${
+                          classes["noteCell"]
+                        } ${!stu.note?.trim() ? classes["noteCellEmpty"] : ""}`}
                         title={
-                          stu.note?.length > 4 ? stu.name + ") " + stu.note : ""
+                          (stu.note?.length > 4
+                            ? stu.name + ") " + stu.note + "\n"
+                            : "") + "클릭: 비고 / 협동 수정"
                         }
+                        onClick={(e) => {
+                          // 바꿀 학생을 고르는 중이면 비고 칸을 눌러도 학생 바꾸기로 처리
+                          if (Object.keys(tempStudent).length > 0) return;
+                          e.stopPropagation();
+                          handleNoteEdit(stu, index, stu_index);
+                        }}
                       >
-                        {truncateString(stu.note, 4)}
+                        <span className={classes["noteText"]}>
+                          {truncateString(stu.note, 4)}
+                        </span>
                       </span>
                     </li>
                   ))}

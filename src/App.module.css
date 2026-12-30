@@ -100,6 +100,52 @@
   align-items: center;
 }
 
+/* 비고 칸: 클릭하면 비고 / 협동 수정 (연필 표시로 알려주기) */
+.noteCell {
+  align-self: stretch;
+  position: relative;
+  cursor: pointer;
+  border-radius: 4px;
+}
+/* 긴 비고가 아래 줄로 넘쳐도 그 줄 학생이 클릭되게 */
+.noteText {
+  pointer-events: none;
+}
+.noteCell::after {
+  content: "✏️";
+  position: absolute;
+  right: 2px;
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+}
+.noteCellEmpty::after {
+  position: static;
+  opacity: 0.35;
+}
+.noteCell:hover {
+  background-color: #ffffffb3;
+  box-shadow: inset 0 0 0 1px #8a2be2;
+}
+.noteCell:hover::after {
+  opacity: 1;
+}
+
+/* 명단 바로 위 조작 안내 (인쇄에는 안 나옴) */
+.editHint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 28px;
+  margin: 10px 16px;
+  padding: 8px 20px;
+  background-color: #fff9e5;
+  border: 1px solid #e0b100;
+  border-radius: 12px;
+  font-size: 1rem;
+  word-break: keep-all;
+}
+
 .grayBack {
   background-color: #e7e7e7;
 }
@@ -550,7 +596,8 @@
   font-weight: bold;
   margin-bottom: 4px;
 }
-.printMode button {
+.printMode button,
+.printMode .noteCell::after {
   display: none !important;
 }
 .printMode .newClass-div {
